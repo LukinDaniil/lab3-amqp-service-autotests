@@ -6,6 +6,6 @@ WORKDIR /app
 COPY requirements.txt .
 RUN python -m pip install --no-cache-dir -r requirements.txt
 
-COPY gateway.py requests_service.py equipment_service.py messaging.py ./
+COPY gateway.py requests_service.py equipment_service.py equipment_catalog.py messaging.py ./
 EXPOSE 8080
 CMD ["python", "gateway.py"]

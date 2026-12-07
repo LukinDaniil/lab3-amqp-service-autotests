@@ -7,6 +7,7 @@ import pika
 
 REQUESTS_QUEUE = "requests.create"
 EQUIPMENT_QUEUE = "equipment.search"
+EQUIPMENT_RESULTS_QUEUE = "equipment.results"
 MAX_QUANTITY = 2**63 - 1
 
 
@@ -50,35 +51,47 @@ def prepare_publisher(channel, queue):
     channel.confirm_delivery()
 
 
-def publish(channel, queue, request):
+def publish(channel, queue, payload, *, correlation_id=None, reply_to=None):
     channel.basic_publish(
         exchange="",
         routing_key=queue,
-        body=json.dumps(request, ensure_ascii=False).encode("utf-8"),
+        body=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         properties=pika.BasicProperties(
             content_type="application/json",
             delivery_mode=pika.DeliveryMode.Persistent,
-            message_id=request["request_id"],
+            message_id=payload.get("request_id"),
+            correlation_id=correlation_id,
+            reply_to=reply_to,
         ),
         mandatory=True,
     )
 
 
-def consume(channel, queue, process):
-    def on_delivery(channel, method, _properties, body):
+def consume(channel, queue, process, *, respond=None):
+    def on_delivery(channel, method, properties, body):
+        request_id = None
         try:
             payload = decode_json(body)
-            request_id = payload.get("request_id")
-            if not isinstance(request_id, str):
+            received_id = payload.get("request_id")
+            if not isinstance(received_id, str):
                 raise ValueError("Отсутствует идентификатор заявки")
-            request = {"request_id": str(UUID(request_id)), **equipment_fields(payload)}
+            request_id = str(UUID(received_id))
+            request = {"request_id": request_id, **equipment_fields(payload)}
         except ValueError as error:
             print(f"Отклонено некорректное сообщение из {queue}. {error}", flush=True)
+            if respond is not None and properties.reply_to:
+                respond({
+                    "request_id": request_id,
+                    "status": "invalid_request",
+                    "error": str(error),
+                }, properties)
             channel.basic_reject(delivery_tag=method.delivery_tag, requeue=False)
             return
 
+        result = process(request)
+        if respond is not None:
+            respond(result, properties)
         # Подтверждаем сообщение после обработки, чтобы RabbitMQ мог доставить его повторно при сбое
-        process(request)
         channel.basic_ack(delivery_tag=method.delivery_tag)
 
     channel.queue_declare(queue=queue, durable=True)
