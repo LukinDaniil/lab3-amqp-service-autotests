@@ -52,6 +52,16 @@ services:
     volumes:
       - equipment-data:/data
 
+  tests:
+    profiles: [test]
+    build:
+      context: .
+      target: tests
+    environment: *app-environment
+    depends_on:
+      equipment:
+        condition: service_started
+
 volumes:
   rabbitmq-data:
   requests-data:
